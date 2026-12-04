@@ -647,6 +647,8 @@ test('palette preview, Escape, save, stable inputs, independent dark colors, and
   await click(b, '[data-edit-palette]');
   await input(b, '[data-axis=l][data-group=base] input[type=number]', 55);
   await input(b, '[data-palette-dark]', 'custom', 'change');
+  assert.equal(await b.evaluate("document.querySelector('[data-palette-side=light]').getAttribute('aria-pressed')"), 'true');
+  await click(b, '[data-palette-side=dark]');
   await input(b, '[data-axis=l][data-group=base] input[type=number]', 25);
   await click(b, '[data-save-palette]');
   const project = await saved(b);
@@ -658,6 +660,90 @@ test('palette preview, Escape, save, stable inputs, independent dark colors, and
   assert.deepEqual((await saved(b)).palettes, fixture.palettes);
   await b.key('y', { code: 'KeyY', modifiers: 2 });
   assert.deepEqual((await saved(b)).palettes, project.palettes);
+});
+
+test('Inverse palette editing follows the theme and applies dark edits to the linked recipe', async t => {
+  const project = structuredClone(fixture);
+  const accent = project.palettes[1];
+  project.boxes = accent.colors.map((fill, i) => ({ ...fixture.boxes[0], id: 50 + i, y: 40 + i * 50, h: 40, fill }));
+  project.nextId = 56;
+  const storage = JSON.stringify(project);
+  const b = await setup(t, { storage, script: "localStorage.setItem('mockout-ui-theme', 'dark')" });
+  const backgrounds = selector => b.evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), item => getComputedStyle(item).backgroundColor)`);
+  const fills = () => backgrounds('.box-content');
+  const previews = () => backgrounds('[data-palette-colors] output');
+  const field = group => `[data-axis=l][data-group=${group}] input[type=number]`;
+  const value = selector => b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
+
+  await palette(b);
+  const original = await fills();
+  await click(b, '[data-edit-palette]');
+  assert.deepEqual(await previews(), original);
+  assert.equal(await value(field('base')), '35');
+  assert.equal(await value('[data-palette-hex]'), '#73000D');
+
+  await input(b, field('base'), 45);
+  await input(b, field('step'), 2);
+  const updated = await fills();
+  assert.notDeepEqual(updated, original);
+  assert.deepEqual(await previews(), updated);
+  assert.equal(await b.evaluate("localStorage.getItem('mockout-project')"), storage);
+
+  await click(b, '#theme-button');
+  assert.equal(await value(field('base')), '55');
+  assert.equal(await value(field('step')), '-2');
+  assert.deepEqual(await previews(), await fills());
+  await click(b, '#theme-button');
+  assert.equal(await value(field('base')), '45');
+  assert.equal(await value(field('step')), '2');
+  assert.deepEqual(await previews(), updated);
+
+  await input(b, '[data-palette-hex]', '#446688');
+  const withHex = await fills();
+  assert.equal(withHex[0], 'rgb(68, 102, 136)');
+  assert.deepEqual(await previews(), withHex);
+  await click(b, '[data-save-palette]');
+  assert.deepEqual(await fills(), withHex);
+  const stored = await saved(b);
+  assert.deepEqual(stored.palettes[1].dark, { mode: 'inverse' });
+  assert.equal(stored.palettes[1].step.l, -2);
+  assert.deepEqual(stored.boxes.map(box => box.fill), accent.colors);
+  await b.key('Escape', { modifiers: 8 });
+  await b.key('z', { code: 'KeyZ', modifiers: 2 });
+  assert.deepEqual(await fills(), original);
+  assert.deepEqual((await saved(b)).palettes, project.palettes);
+});
+
+test('changing the other theme behavior anchors the recipe being edited', async t => {
+  const b = await setup(t, { script: "localStorage.setItem('mockout-ui-theme', 'dark')" });
+  await palette(b);
+  await click(b, '[data-edit-palette]');
+  const mode = value => input(b, '[data-palette-dark]', value, 'change');
+  const field = '[data-axis=l][data-group=base] input[type=number]';
+  const lightness = () => b.evaluate(`document.querySelector(${JSON.stringify(field)}).valueAsNumber`);
+  const fill = () => b.evaluate("getComputedStyle(document.querySelector('.box-content')).backgroundColor");
+  const original = await fill();
+
+  await mode('same');
+  assert.equal(await lightness(), 4);
+  assert.equal(await fill(), original);
+  await click(b, '#theme-button');
+  assert.equal(await lightness(), 4);
+  assert.equal(await fill(), original);
+  await click(b, '#theme-button');
+
+  await mode('custom');
+  assert.equal(await b.evaluate("document.querySelector('[data-palette-side=dark]').getAttribute('aria-pressed')"), 'true');
+  await input(b, field, 30);
+  const adjusted = await fill();
+  assert.notEqual(adjusted, original);
+  await mode('inverse');
+  assert.equal(await lightness(), 30);
+  assert.equal(await fill(), adjusted);
+  await click(b, '#theme-button');
+  assert.equal(await lightness(), 70);
+  await click(b, '[data-save-palette]');
+  assert.equal((await saved(b)).palettes[0].base.l, 70);
 });
 
 test('palette hex typing, validation, slider keyboard steps and draft cancellation', async t => {

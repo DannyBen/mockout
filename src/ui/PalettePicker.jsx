@@ -102,11 +102,14 @@ export function PalettePicker({ ui }) {
           <div data-palette-sides="" className="palette-theme" role="group" aria-label="Palette theme" hidden={draft?.dark?.mode !== 'custom'}>
             {['light', 'dark'].map(side => <button key={side} type="button" data-palette-side={side} className="icon-button" aria-label={`Edit ${side} palette`} aria-pressed={p.side === side} onClick={() => api.setSide(side)}><Icon name={`${side}_mode`} /></button>)}
           </div>
+          <span className="palette-editing-side" hidden={draft?.dark?.mode === 'custom'}>
+            {draft?.dark?.mode === 'same' ? 'Both themes' : p.side === 'dark' ? 'Dark' : 'Light'}
+          </span>
           <div className="align-buttons" role="group" aria-label="Number of colors">
             {p.counts.map(count => <button key={count} type="button" data-count={count} aria-pressed={count === draft?.count} className={count === draft?.count ? 'active' : ''} onClick={() => api.setCount(count)}>{count}</button>)}
           </div>
         </header>
-        <div className="palette-editor-body">
+        <div className="palette-editor-body" key={draft?.dark?.mode === 'same' ? 'shared' : p.side}>
           {['l', 'c', 'h'].map((axis, index) => <div key={axis} className="palette-channel">
             {['base', 'step'].map(group => <PaletteSlider key={group} axis={axis} group={group} label={['Lightness', 'Chroma', 'Hue'][index]} recipe={recipe} count={draft?.count ?? 6} api={api} />)}
           </div>)}
@@ -120,7 +123,12 @@ export function PalettePicker({ ui }) {
       <button type="button" data-edit-palette="" className="icon-button" aria-label="Edit palette" hidden={Boolean(draft)} disabled={Boolean(draft) || !p.canEdit}
         aria-description={p.canEdit ? 'Edit this palette' : 'Choose a palette to edit.'} onClick={() => api.begin(true)}><Icon name="edit" /></button>
       <div className="palette-theme-actions" data-palette-theme-actions="" hidden={!draft}>
-        <select data-palette-dark="" aria-label="Dark palette behavior" value={draft?.dark?.mode ?? 'same'} onChange={event => api.setMode(event.target.value)}><option value="inverse">Dark: Inverse</option><option value="same">Dark: Same</option><option value="custom">Dark: Custom</option></select>
+        <select data-palette-dark="" aria-label="Other theme behavior" value={draft?.dark?.mode ?? 'legacy'} onChange={event => api.setMode(event.target.value)}>
+          {!draft?.dark && <option value="legacy" disabled>Other: Per color</option>}
+          <option value="inverse">Other: Inverse</option>
+          <option value="same">Other: Same</option>
+          <option value="custom">Other: Custom</option>
+        </select>
         <button type="button" data-copy-palette="" hidden={!draft || draft.dark?.mode !== 'custom'} onClick={api.copy}>Copy from {p.side === 'dark' ? 'light' : 'dark'}</button>
       </div>
       <button type="button" data-cancel-palette="" hidden={!draft} onClick={api.cancel}>Cancel</button>

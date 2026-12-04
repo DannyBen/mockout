@@ -674,6 +674,7 @@ input, select { width: 100%; padding: 5px 6px; }
     & button { width: 30px; border: 1px solid var(--ui-border); background: var(--ui-surface); }
     & [aria-pressed="true"] { color: var(--ui-accent); background: var(--ui-active); border-color: var(--ui-accent); }
   }
+  & .palette-editing-side { grid-column: 2; justify-self: center; color: var(--ui-muted); font-size: 11px; }
   & .palette-theme-actions { display: flex; align-items: center; gap: 6px; margin-right: auto; }
   & [data-palette-dark] { width: 140px; min-width: 0; height: 28px; padding: 3px 5px; font-size: 11px; }
   & [data-copy-palette] { height: 28px; padding: 4px 8px; white-space: nowrap; }

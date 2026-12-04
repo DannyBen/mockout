@@ -6,9 +6,13 @@ import Project from '../core/project.js';
 export function createPaletteEditor(ui, { state, selectedColor, color, theme, onPreview, onLayout, onPick, onSave, onDelete }) {
   const palettes = () => state().palettes ?? [];
   const get = id => palettes().find(palette => palette.id === id);
-  let paletteId = null, draft = null, side = 'light';
+  let paletteId = null, draft = null, activeTheme = theme(), customSide = activeTheme;
   let error = '', hexDirty = false, hexEditing = false, hexText = '', hexError = '';
-  const recipe = () => Colors.paletteRecipe(draft, side);
+  const editingSide = () => {
+    if (draft?.dark?.mode === 'custom') return customSide;
+    return draft?.dark ? activeTheme : 'light';
+  };
+  const recipe = () => Colors.paletteRecipe(draft, editingSide());
   const find = selector => document.querySelector(`#box-color-picker ${selector}`);
   const increment = axis => axis === 'c' ? .001 : .1;
   const rounded = (value, axis) => Number((Math.round(value / increment(axis)) * increment(axis)).toFixed(3));
@@ -18,24 +22,42 @@ export function createPaletteEditor(ui, { state, selectedColor, color, theme, on
   };
   const stepValue = (position, [min, max], axis) => rounded(position * (position < 0 ? -min : max), axis);
 
-  function entries(palette) {
-    if (draft) return Array.from({ length: draft.count }, (_, index) => ({
-      id: index, color: Colors.toHex(Colors.paletteValue(recipe(), index)), name: `${draft.name || 'Palette'} ${index + 1}`,
+  function updateChannels(group, values) {
+    const dark = editingSide() === 'dark';
+    const target = dark && draft.dark.mode === 'custom' ? draft.dark : draft;
+    // Inverse uses the same transformation in either direction.
+    if (dark && draft.dark.mode === 'inverse' && values.l !== undefined) {
+      values = { ...values, l: group === 'base' ? 100 - values.l : -values.l };
+    }
+    Object.assign(target[group], values);
+  }
+
+  function entries(palette, current) {
+    if (current) return Array.from({ length: draft.count }, (_, index) => ({
+      id: index, color: Colors.toHex(Colors.paletteValue(current, index)), name: `${draft.name || 'Palette'} ${index + 1}`,
     }));
     const items = palette ? palette.colors.map(id => state().swatches.find(item => item.id === id)) : [];
     return items.map(item => ({ ...item, color: color(item.id) }));
   }
 
   function render() {
+    const nextTheme = theme();
+    if (activeTheme !== nextTheme) {
+      const previousSide = editingSide();
+      activeTheme = customSide = nextTheme;
+      if (previousSide !== editingSide() && draft.dark?.mode !== 'same') {
+        hexDirty = false; hexEditing = false; hexError = '';
+      }
+    }
     const palette = get(paletteId) ?? palettes()[0];
     paletteId = palette?.id ?? null;
     const selectedId = selectedColor();
     const current = draft ? recipe() : null;
     ui.update({ palette: {
-      api, paletteId, selectedId, draft: draft && structuredClone(draft), side, error, hexError,
+      api, paletteId, selectedId, draft: draft && structuredClone(draft), side: editingSide(), error, hexError,
       hex: hexDirty || hexEditing ? hexText : current ? Colors.toHex(current.base).toUpperCase() : '',
       label: draft?.name || (draft ? 'New palette' : palette?.name || 'No palettes'),
-      palettes: palettes(), entries: entries(palette), canEdit: Boolean(palette), counts: [3, 6, 9],
+      palettes: palettes(), entries: entries(palette, current), canEdit: Boolean(palette), counts: [3, 6, 9],
       unassigned: Colors.isUnassigned(state(), selectedId) ? { id: selectedId, color: color(selectedId) } : null,
       recipe: current && structuredClone(current),
     } });
@@ -55,7 +77,7 @@ export function createPaletteEditor(ui, { state, selectedColor, color, theme, on
       name: 'Palette', count: palette?.count ?? 6, base: { ...base },
       step: palette ? { ...palette.step } : { l: base.l >= 50 ? -8 : 8, c: 0, h: 0 }, dark: { mode: 'inverse' },
     };
-    side = draft.dark?.mode === 'custom' ? theme() : 'light';
+    customSide = theme();
     hexDirty = false; hexEditing = false; hexError = ''; error = '';
     onLayout();
     find('[data-palette-title]').focus(); find('[data-palette-title]').select();
@@ -76,7 +98,7 @@ export function createPaletteEditor(ui, { state, selectedColor, color, theme, on
       return false;
     }
     const expanded = value.length === 3 ? [...value].map(digit => digit + digit).join('') : value;
-    Object.assign(recipe().base, Colors.fromHex('#' + expanded));
+    updateChannels('base', Colors.fromHex('#' + expanded));
     hexDirty = false; hexError = ''; error = ''; onPreview();
     return true;
   }
@@ -121,19 +143,30 @@ export function createPaletteEditor(ui, { state, selectedColor, color, theme, on
     setHex(text) { hexEditing = true; hexDirty = true; hexText = text; applyHex(); },
     acceptHex() { hexEditing = false; if (draft && applyHex()) render(); },
     setMode(mode) {
-      if (!applyHex(true)) return;
-      const previous = Colors.paletteRecipe(draft, 'dark');
-      draft.dark ??= {};
-      if (mode === 'custom' && !draft.dark.base) Object.assign(draft.dark, { base: { ...previous.base }, step: { ...previous.step } });
-      draft.dark.mode = mode; side = mode === 'custom' ? 'dark' : 'light'; onPreview();
+      if (mode === draft.dark?.mode || !applyHex(true)) return;
+      const side = editingSide();
+      const nextDark = { ...draft.dark, mode };
+      if (mode === 'custom') {
+        if (side === 'dark' || !nextDark.base) {
+          const { base, step } = Colors.paletteRecipe(draft, 'dark');
+          Object.assign(nextDark, { base: { ...base }, step: { ...step } });
+        }
+        customSide = side;
+      } else if (side === 'dark') {
+        // Keep the edited dark recipe visible and derive the light recipe from it.
+        const { base, step } = Colors.paletteRecipe({ ...recipe(), dark: { mode } }, 'dark');
+        draft.base = { ...base }; draft.step = { ...step };
+      }
+      draft.dark = nextDark;
+      onPreview();
     },
-    setSide(value) { if (applyHex(true)) { side = value; onPreview(); } },
+    setSide(value) { if (applyHex(true)) { customSide = value; onPreview(); } },
     copy() {
       if (draft?.dark?.mode !== 'custom' || !applyHex(true)) return;
-      const source = Colors.paletteRecipe(draft, side === 'dark' ? 'light' : 'dark');
+      const source = Colors.paletteRecipe(draft, customSide === 'dark' ? 'light' : 'dark');
       Object.assign(recipe().base, source.base); Object.assign(recipe().step, source.step); error = ''; onPreview();
     },
-    setChannel(axis, group, value) { recipe()[group][axis] = value; error = ''; onPreview(); },
+    setChannel(axis, group, value) { updateChannels(group, { [axis]: value }); error = ''; onPreview(); },
     stepPosition, stepValue, increment, rounded,
     escape(event) {
       if (event.key === 'Escape' && draft) {
